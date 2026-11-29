@@ -1,0 +1,22 @@
+# Local experiments and machine settings
+.mple.toml
+baselines/
+data/
+
+# Built documentation
+docs/build/
+
+# Virtual environments
+.venv/
+
+# Packaging artifacts
+build/
+dist/
+*.egg-info/
+
+# Python and tool caches
+__pycache__/
+.ruff_cache/
+
+# macOS-specific files
+.DS_Store

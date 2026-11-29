@@ -1,0 +1,76 @@
+# Common portable execution and matching conditions.
+[model]
+attn_backend = "sdpa"
+loss_backend = "chunked"
+ce_chunk_size = 128
+
+# Reduced controls keep the upstream vocabulary and evaluation context.
+[pilot.model]
+n_layers = 2
+attention_pattern = "GL"
+d_model = 64
+d_ff = 192
+n_heads = 2
+n_kv_heads = 1
+head_dim = 32
+ple_dim = 4
+
+[pilot.training]
+tokens = 65_536
+sequence_length = 128
+batch_size = 2
+eval_every_tokens = 32_768
+
+[large.model]
+n_layers = 4
+attention_pattern = "GLLG"
+d_model = 128
+d_ff = 384
+n_heads = 4
+n_kv_heads = 2
+head_dim = 32
+ple_dim = 8
+
+[large.training]
+tokens = 25_165_824
+sequence_length = 256
+batch_size = 2
+eval_every_tokens = 6_291_456
+
+# Descriptions for the generated experiment file.
+[description.model]
+architecture_version = "Checkpoint architecture version."
+vocab_size = "Number of entries in the frozen course vocabulary."
+max_seq_len = "Maximum context required by frozen evaluation."
+n_layers = "Number of transformer blocks."
+attention_pattern = "One G (global) or L (local) attention layer per block."
+d_model = "Width of the residual stream."
+d_ff = "Width of the feed-forward hidden layer."
+n_heads = "Number of query heads."
+n_kv_heads = "Number of key and value heads."
+head_dim = "Number of channels per attention head."
+ple_dim = "Width of the per-layer token memory."
+local_window = "Maximum attention distance for local layers."
+global_nope = "Omit rotary position embeddings from global layers."
+dropout = "Dropout probability during training."
+rope_base = "Base frequency for rotary position embeddings."
+rms_eps = "Epsilon used by RMS normalization."
+attn_backend = "Attention implementation: auto, sdpa or flash."
+loss_backend = "Training loss implementation: auto, chunked, torch or liger."
+ce_chunk_size = "Maximum positions per chunk of vocabulary logits."
+gradient_checkpointing = "Recompute block activations during backpropagation."
+
+[description.training]
+tokens = "Total next-token targets consumed by each arm."
+sequence_length = "Training positions per sequence."
+batch_size = "Sequences per optimizer update."
+eval_every_tokens = "Training targets between frozen evaluations."
+seed = "Seed for model initialization and data loading."
+lr = "Peak learning rate for AdamW parameters."
+muon_lr = "Peak learning rate for Muon parameters."
+muon_momentum = "Momentum coefficient for Muon updates."
+muon_ns_steps = "Newton-Schulz iterations per Muon update."
+weight_decay = "Weight decay for Muon parameters."
+beta1 = "First-moment coefficient for AdamW."
+beta2 = "Second-moment coefficient for AdamW."
+grad_clip = "Maximum gradient norm before each update."
