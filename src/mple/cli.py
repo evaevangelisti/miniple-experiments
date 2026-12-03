@@ -6,7 +6,7 @@ import typer
 
 from .experiments.workflow import edit_experiment
 from .terminal.commands import HELP_CONTEXT, OPTIONS_METAVAR, PlainCommand
-from .terminal.options import BaselinePath, ExperimentPath
+from .terminal.options import ExperimentPath, ExperimentScale
 from .terminal.setup import configure_workspace
 
 app = typer.Typer(
@@ -36,16 +36,16 @@ configure_app = typer.Typer(
 def experiment(
     experiment: ExperimentPath,
     *,
-    baseline: BaselinePath = None,
+    scale: ExperimentScale = None,
 ) -> None:
     """
     Open a MiniPLE experiment.
 
     Args:
         experiment: Directory to create or reopen.
-        baseline: Existing baseline artifacts directory.
+        scale: Training budget selected for this run.
     """
-    edit_experiment(experiment, baseline=baseline)
+    edit_experiment(experiment, scale=scale)
 
 
 @configure_app.command(cls=PlainCommand)

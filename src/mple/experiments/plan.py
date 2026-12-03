@@ -41,17 +41,14 @@ def create_experiment(
     }
 
     lines = [
-        "# Edit this file, save it, then select Run in the waiting terminal.",
         "# Remove the leading # from a setting to override its displayed default.",
+        "",
         "# [model] and [training] apply to all arms, including the baseline.",
         "# [feature] overrides the control. [ablation] inherits the feature.",
-        "# Set source under either variant to select a modified MiniPLE checkout.",
-        "# The example adds global RoPE in the feature and removes it in the ablation.",
-        "# A completed baseline with matching inputs can be reused across experiments.",
-        f"# Set scale to pilot or large. The comments show {scale.value} values.",
         "",
-        "# Select the shared model and token budget.",
-        f"scale = {json.dumps(scale.value)}",
+        "# Set source under either variant to select a modified MiniPLE checkout.",
+        "",
+        f"# Default values shown for the {scale.value} scale.",
     ]
 
     for arm in ("", "feature", "ablation"):
@@ -86,13 +83,8 @@ def create_experiment(
                 if key in FROZEN:
                     description += " Fixed by the course protocol."
 
-                active = bool(arm and key == "global_nope")
-                setting: Any = arm == "ablation" if active else value
-
-                marker = "" if active else "# "
-
                 lines.extend(
-                    ["", f"# {description}", f"{marker}{key} = {json.dumps(setting)}"],
+                    ["", f"# {description}", f"# {key} = {json.dumps(value)}"],
                 )
 
     directory.mkdir(parents=True, exist_ok=True)
@@ -108,6 +100,8 @@ def resolve(
     machine: dict[str, Any],
     experiment: dict[str, Any],
     directory: Path,
+    *,
+    scale: Scale | None = None,
 ) -> list[dict[str, Any]]:
     """
     Apply the shared preset, feature overrides and ablation overrides in order.
@@ -116,6 +110,7 @@ def resolve(
         machine: Configured hardware, checkout and corpus.
         experiment: Parsed experiment document.
         directory: Base directory for relative variant checkout paths.
+        scale: CLI scale to apply before defaults or settings from earlier plans.
 
     Returns:
         Independent plans for the baseline, feature and ablation.
@@ -124,7 +119,8 @@ def resolve(
         ValueError: A section, scale or arm override is invalid.
     """
     if unknown := experiment.keys() - {
-        "scale",
+        "scale",  # Earlier plans stored the training scale.
+        "attempts",  # Earlier plans included an explicit attempt count.
         "model",
         "training",
         "feature",
@@ -132,7 +128,7 @@ def resolve(
     }:
         raise ValueError(f"Unknown experiment sections: {sorted(unknown)}.")
 
-    scale = Scale(experiment.get("scale", Scale.PILOT))
+    scale = scale or Scale(experiment.get("scale", Scale.PILOT))
     presets = read_toml(PRESETS)
 
     original = defaults(load_course(Path(machine["source"])))

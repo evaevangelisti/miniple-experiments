@@ -12,9 +12,16 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 import typer
 
-from ..configuration import DATA, PRESETS, read_toml, relative_path, settings_path
+from ..configuration import (
+    BASELINES,
+    DATA,
+    PRESETS,
+    read_toml,
+    relative_path,
+    settings_path,
+)
 from ..hardware import Hardware, accelerator_name, detect
-from .menu import accent, select
+from .menu import accent, enter_path, select
 
 logger = logging.getLogger(__name__)
 """Report corpus preparation and the final workspace location."""
@@ -37,7 +44,9 @@ def prepare_corpus(
     tokens = read_toml(PRESETS)["large"]["training"]["tokens"]
     data.parent.mkdir(parents=True, exist_ok=True)
 
+    typer.echo(err=True)
     logger.info("Preparing the course corpus in %s.", relative_path(data))
+    typer.echo(err=True)
 
     with TemporaryDirectory(dir=data.parent) as staging:
         prepared = Path(staging) / "corpus"
@@ -66,18 +75,18 @@ def prepare_corpus(
 def prompt_directory(
     label: str,
     default: Path,
-    required: str,
+    required: str | None,
     *,
     allow_new: bool = False,
 ) -> Path:
     """
-    Prompt for one path until it contains the expected course file.
+    Prompt for a directory with the expected contents.
 
     Args:
         label: Description of the requested directory.
         default: Suggested path accepted with Enter.
-        required: Filename identifying a prepared directory.
-        allow_new: Accept a new directory for corpus preparation.
+        required: Filename identifying a prepared directory, if needed.
+        allow_new: Accept a path that will be created on demand.
 
     Returns:
         Absolute path chosen by the operator.
@@ -89,10 +98,57 @@ def prompt_directory(
         value = typer.prompt("Path", default=str(relative_path(default)))
         path = Path(value).expanduser().resolve()
 
-        if (path / required).is_file() or (allow_new and not path.exists()):
+        if path.is_dir() and (required is None or (path / required).is_file()):
             return path
 
-        typer.echo(f"Missing {required} in {relative_path(path)}.")
+        if allow_new and not path.exists():
+            return path
+
+        if required is None:
+            typer.echo(f"Expected a directory at {relative_path(path)}.")
+        else:
+            typer.echo(f"Missing {required} in {relative_path(path)}.")
+
+
+def checkout_error(
+    path: Path,
+) -> str | None:
+    """
+    Verify a candidate checkout in an isolated process.
+
+    Args:
+        path: Candidate MiniPLE checkout.
+
+    Returns:
+        Error message for an incompatible checkout, if any.
+    """
+    probe = subprocess.run(
+        [sys.executable, "-m", "mple.terminal.checkout", str(path)],
+        env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    if probe.returncode == 0:
+        return None
+
+    reason = probe.stderr.strip()
+
+    return f"Invalid MiniPLE checkout at {relative_path(path)}: {reason}"
+
+
+def prompt_checkout() -> Path:
+    """
+    Ask for an explicit source path and verify it before proceeding.
+
+    Returns:
+        Checkout that provides the required MiniPLE interfaces.
+    """
+    typer.echo()
+    typer.echo(accent("MiniPLE Challenge Checkout"))
+
+    return enter_path(checkout_error)
 
 
 def configure_workspace() -> dict[str, str]:
@@ -100,7 +156,7 @@ def configure_workspace() -> dict[str, str]:
     Collect and atomically save all machine settings.
 
     Returns:
-        Hardware, checkout and corpus used by subsequent commands.
+        Hardware, checkout, corpus and baseline store used by subsequent commands.
     """
     path = settings_path()
     previous = read_toml(path) if path.exists() else {}
@@ -108,25 +164,37 @@ def configure_workspace() -> dict[str, str]:
     detected = detect(accelerator_name())
 
     profiles = sorted(Hardware, key=lambda profile: profile != detected)
-    hardware = select("Hardware Profile", tuple(profiles))
+    try:
+        hardware = select("Hardware Profile", tuple(profiles))
 
-    source = prompt_directory(
-        "MiniPLE Challenge Checkout",
-        Path(previous.get("source", path.parent / "../miniple-challenge")),
-        "train.py",
-    )
+        source = prompt_checkout()
 
-    corpus = prompt_directory(
-        "Course Corpus",
-        Path(previous.get("data", path.parent / DATA / "matched")),
-        "metadata.json",
-        allow_new=True,
-    )
+        corpus = prompt_directory(
+            "Course Corpus",
+            Path(previous.get("data", path.parent / DATA / "corpus")),
+            "metadata.json",
+            allow_new=True,
+        )
 
-    if not corpus.exists():
-        prepare_corpus(source, corpus)
+        baselines = prompt_directory(
+            "Baseline Cache",
+            path.parent / Path(previous.get("baselines", BASELINES)).expanduser(),
+            None,
+            allow_new=True,
+        )
 
-    machine = {"hardware": hardware, "source": str(source), "data": str(corpus)}
+        if not corpus.exists():
+            prepare_corpus(source, corpus)
+    except (EOFError, KeyboardInterrupt, typer.Abort):
+        typer.echo()
+        raise typer.Exit(130) from None
+
+    machine = {
+        "hardware": hardware,
+        "source": str(source),
+        "data": str(corpus),
+        "baselines": str(baselines),
+    }
 
     with NamedTemporaryFile(
         mode="w",

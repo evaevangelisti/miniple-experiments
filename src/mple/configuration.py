@@ -18,6 +18,9 @@ PRESETS = Path(__file__).with_name("presets.toml")
 DATA = Path("data")
 """Location of the prepared course corpus and earlier experiment outputs."""
 
+BASELINES = Path("baselines")
+"""Default directory for compatible baseline artifacts."""
+
 EXPERIMENT = "experiment.toml"
 """Name of the editable plan in an experiment directory."""
 
@@ -37,6 +40,16 @@ class Scale(StrEnum):
 
     LARGE = "large"
     """Use the budget calibrated for the M1 Air."""
+
+    @property
+    def attempts(self) -> int:
+        """
+        Get the number of matched seeds for this budget.
+
+        Returns:
+            Number of comparisons to run.
+        """
+        return 3 if self == Scale.PILOT else 1
 
 
 class Arm(StrEnum):

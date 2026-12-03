@@ -476,7 +476,7 @@ def run() -> None:
         "checkpoint_sha256": digest(checkpoint),
     }
 
-    write_json(Path("result.json"), result)
+    write_json(Path(".result.json"), result)
 
     logger.info(
         "Completed %s. CE %.5f over %d training targets.",

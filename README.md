@@ -6,7 +6,7 @@ Measure how model changes affect MiniPLE at a fixed training budget.
 
 ## Installation
 
-Install with Python 3.12 and include the tools for preparing the course corpus.
+Install with Python 3.12.
 
 ```sh
 python -m pip install '.[prepare]'
@@ -20,26 +20,31 @@ The `prepare` extra is optional when the corpus is already available.
 
 ### `mple`
 
-Open an experiment directory, edit its `experiment.toml` and select **Run**.
+Edit `experiment.toml` and select **Run**.
 
 ```sh
 mple experiments/<experiment>
 ```
 
-For a larger run, set `scale = "large"` in the plan. To test a modified checkout, set `source` under `[feature]`.
-
-The run uses a compatible baseline from the workspace or measures one when needed.
-
 | Option | Default | Description |
 | --- | --- | --- |
-| `-b`, `--baseline` | Automatic | Use the completed baseline in the specified directory. |
+| `--scale <name>` | `pilot` | Choose the training budget. |
+
+| Scale | Baseline parameters | Training tokens per arm | Seeds |
+| --- | ---: | ---: | ---: |
+| `pilot` | 2,435,212 | 131,072 | 3 |
+| `large` | 5,847,088 | 8,388,608 | 1 |
+
+Set `source` under `[feature]` to test a modified checkout.
+
+Compatible baselines are reused. Missing baselines are trained and cached.
 
 ### `mple configure`
 
-Set the hardware profile, checkout and corpus paths for the workspace.
+Choose the hardware, checkout, corpus and baseline cache.
 
 ```sh
 mple configure
 ```
 
-The first command opens this setup automatically.
+Setup saves paths in `.mple.toml`. The corpus defaults to `data/corpus` and the baseline cache to `baselines/`.

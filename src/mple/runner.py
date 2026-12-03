@@ -9,7 +9,6 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from time import perf_counter
 from typing import Any
 
 from .configuration import PRESETS, relative_path, write_json
@@ -118,43 +117,29 @@ def launch(
         shutil.copy2(experiment, directory / "experiment.toml")
 
     write_json(directory / "plan.json", plan)
-    write_json(directory / "status.json", {"state": "running"})
 
-    started = perf_counter()
-    completed = False
+    with (
+        (directory / "train.log").open("w", encoding="utf-8") as log,
+        subprocess.Popen(
+            [sys.executable, "-u", "-m", "mple.worker"],
+            cwd=directory,
+            env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        ) as process,
+    ):
+        assert process.stdout is not None
 
-    try:
-        with (
-            (directory / "train.log").open("w", encoding="utf-8") as log,
-            subprocess.Popen(
-                [sys.executable, "-u", "-m", "mple.worker"],
-                cwd=directory,
-                env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"},
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-            ) as process,
-        ):
-            assert process.stdout is not None
+        for line in process.stdout:
+            sys.stderr.write(line)
 
-            for line in process.stdout:
-                sys.stderr.write(line)
+            log.write(line)
+            log.flush()
 
-                log.write(line)
-                log.flush()
+        if code := process.wait():
+            raise subprocess.CalledProcessError(code, process.args)
 
-            if code := process.wait():
-                raise subprocess.CalledProcessError(code, process.args)
-
-        completed = True
-
-    finally:
-        write_json(
-            directory / "status.json",
-            {
-                "state": "completed" if completed else "failed",
-                "process_seconds": perf_counter() - started,
-            },
-        )
+    (directory / ".result.json").rename(directory / "result.json")
 
     return directory

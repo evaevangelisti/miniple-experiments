@@ -11,7 +11,7 @@ from typing import Any, BinaryIO
 
 import torch
 
-from ..configuration import DATA, relative_path, settings_path
+from ..configuration import BASELINES, DATA, relative_path, settings_path
 from ..hardware import Hardware, accelerator_name, describe_environment, detect
 from ..runner import launch
 from ..worker import digest
@@ -49,7 +49,7 @@ def training_recipe(
     package: Path,
 ) -> tuple[str, ...]:
     """
-    Identify executable training and batch geometry independently of log formatting.
+    Identify executable training independently of result publishing and progress logs.
 
     Args:
         package: Installed manager or manager snapshot saved with a control.
@@ -64,6 +64,10 @@ def training_recipe(
         for node in worker.body
         if not (isinstance(node, ast.FunctionDef) and node.name == "record")
     ]
+
+    for node in ast.walk(worker):
+        if isinstance(node, ast.Constant) and node.value == ".result.json":
+            node.value = "result.json"
 
     configuration = ast.parse(
         (package / "configuration.py").read_text(encoding="utf-8"),
@@ -141,10 +145,15 @@ def compatible(
     Returns:
         Whether the control can be reused.
     """
+    result_path = directory / "result.json"
+
+    if not result_path.is_file():
+        return False
+
     status = directory / "status.json"
     assessment = directory / "assessment.json"
 
-    if not status.is_file() or json.loads(status.read_bytes())["state"] != "completed":
+    if status.is_file() and json.loads(status.read_bytes())["state"] != "completed":
         return False
 
     if (
@@ -167,7 +176,7 @@ def compatible(
     ):
         return False
 
-    result = json.loads((directory / "result.json").read_bytes())
+    result = json.loads(result_path.read_bytes())
     checkpoint = directory / "model.pt"
 
     return (
@@ -180,8 +189,6 @@ def compatible(
 def find_or_measure(
     plan: dict[str, Any],
     experiment: Path,
-    *,
-    selected: Path | None,
 ) -> Path:
     """
     Reuse a compatible control or measure it once in the workspace baseline store.
@@ -189,13 +196,12 @@ def find_or_measure(
     Args:
         plan: Resolved baseline settings for the requested comparison.
         experiment: Saved experiment plan to archive with a new baseline.
-        selected: Existing baseline directory supplied by the operator.
 
     Returns:
         Directory containing the original completed control and checkpoint.
 
     Raises:
-        ValueError: Hardware differs, the baseline mismatches or the store is busy.
+        ValueError: The hardware differs or the baseline store is busy.
     """
     profile = Hardware(plan["hardware"])
     name = accelerator_name()
@@ -213,6 +219,7 @@ def find_or_measure(
 
     settings = {
         "arm": "baseline",
+        "scale": plan["scale"],
         "hardware": profile.value,
         "model": plan["model"],
         "training": plan["training"],
@@ -225,23 +232,10 @@ def find_or_measure(
 
     metadata_hash = digest(metadata)
 
-    if selected is not None:
-        directory = selected.expanduser()
-        display_path = relative_path(directory)
-
-        if not compatible(directory, settings, sources, metadata_hash, recipe):
-            raise ValueError(
-                f"Baseline at {display_path} does not match this experiment.",
-            )
-
-        logger.info("Using baseline %s.", display_path)
-
-        return directory
-
     root = settings_path().parent
-    store = root / "baselines"
+    store = root / Path(plan.get("baselines", BASELINES)).expanduser()
 
-    store.mkdir(exist_ok=True)
+    store.mkdir(parents=True, exist_ok=True)
 
     with (store / ".lock").open("a+b") as stream:
         lock_controls(stream)
@@ -249,17 +243,17 @@ def find_or_measure(
         legacy = root / DATA
 
         candidates = [
-            *sorted(store.glob("*/status.json"), reverse=True),
-            *legacy.glob("baselines/*/status.json"),
-            *legacy.glob("*/*/baseline/status.json"),
-            *legacy.glob("history/*/status.json"),
-            *legacy.glob("history/verified/*/status.json"),
+            *sorted(store.glob("*/result.json"), reverse=True),
+            *legacy.glob("baselines/*/result.json"),
+            *legacy.glob("*/*/baseline/result.json"),
+            *legacy.glob("history/*/result.json"),
+            *legacy.glob("history/verified/*/result.json"),
         ]
 
-        for status in candidates:
-            if compatible(status.parent, settings, sources, metadata_hash, recipe):
-                logger.info("Using baseline %s.", relative_path(status.parent))
-                return status.parent
+        for candidate in candidates:
+            if compatible(candidate.parent, settings, sources, metadata_hash, recipe):
+                logger.info("Using baseline %s.", relative_path(candidate.parent))
+                return candidate.parent
 
         logger.info("Measuring a baseline.")
 

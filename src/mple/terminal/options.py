@@ -7,20 +7,19 @@ from typing import Annotated
 
 import typer
 
+from ..configuration import Scale
+
 ExperimentPath = Annotated[
     Path,
     typer.Argument(metavar="<experiment>", help="Path to an experiment directory."),
 ]
 """Experiment directory to create or reopen."""
 
-BaselinePath = Annotated[
-    Path | None,
+ExperimentScale = Annotated[
+    Scale | None,
     typer.Option(
-        "--baseline",
-        "-b",
-        metavar="<path>",
-        file_okay=False,
-        help="Use an existing baseline from this directory.",
+        "--scale",
+        help="Select the training budget. New experiments default to pilot.",
     ),
 ]
-"""Optional directory containing the completed baseline artifacts."""
+"""Optional training scale for the current run."""

@@ -1,13 +1,15 @@
 """
-Present keyboard choices in place and retain the final menu.
+Read and render interactive terminal controls.
 """
 
 import sys
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Collection, Generator
 from contextlib import contextmanager
 from functools import partial
+from pathlib import Path
 from shutil import get_terminal_size
 from textwrap import wrap
+from unicodedata import combining, east_asian_width
 
 import typer
 
@@ -20,6 +22,16 @@ ARROW_OFFSETS = {
     "\xe0P": 1,
 }
 """Selection offsets for arrow keys in ANSI and Windows terminals."""
+
+CURSOR_OFFSETS = {
+    "\x1b[D": -1,
+    "\x1bOD": -1,
+    "\xe0K": -1,
+    "\x1b[C": 1,
+    "\x1bOC": 1,
+    "\xe0M": 1,
+}
+"""Cursor offsets for editing a path in ANSI and Windows terminals."""
 
 
 def accent(
@@ -63,12 +75,14 @@ def read_keys() -> Generator[Callable[[], str]]:
 
 def read_key(
     read: Callable[[], str],
+    sequences: Collection[str] = ARROW_OFFSETS,
 ) -> str:
     """
     Assemble one arrow sequence or ordinary key from the terminal.
 
     Args:
         read: Reader for a character or native key sequence.
+        sequences: Escape sequences understood by the active control.
 
     Returns:
         Complete key sequence.
@@ -86,8 +100,8 @@ def read_key(
 
         key += character
 
-        if key in ARROW_OFFSETS or not any(
-            arrow.startswith(key) for arrow in ARROW_OFFSETS
+        if key in sequences or not any(
+            sequence.startswith(key) for sequence in sequences
         ):
             return key
 
@@ -145,3 +159,124 @@ def select(
                 selected = (selected + ARROW_OFFSETS[key]) % len(choices)
     finally:
         typer.echo("\033[?25h", nl=False, color=True)
+
+
+def render_path(
+    prompt: str,
+    value: str,
+    cursor: int,
+) -> None:
+    """
+    Render the visible part of a path on one terminal line.
+
+    Args:
+        prompt: Text preceding the path.
+        value: Full contents of the field.
+        cursor: Character offset of the insertion point.
+    """
+    available = max(1, get_terminal_size().columns - len(prompt) - 1)
+    widths = [
+        0 if combining(character) else 2 if east_asian_width(character) in "WF" else 1
+        for character in value
+    ]
+
+    first = cursor
+    left = 0
+
+    while first and left + widths[first - 1] < available:
+        first -= 1
+        left += widths[first]
+
+    last = cursor
+    visible = left
+
+    while last < len(value) and visible + widths[last] <= available:
+        visible += widths[last]
+        last += 1
+
+    typer.echo(
+        f"\r\033[2K{prompt}{value[first:last]}\r\033[{len(prompt) + left}C",
+        nl=False,
+        color=True,
+    )
+
+
+def render_path_error(
+    message: str,
+) -> None:
+    """
+    Display a red error below the field and return to the field.
+
+    Args:
+        message: Validation error to display.
+    """
+    width = max(1, get_terminal_size().columns - 1)
+    lines = [
+        line for paragraph in message.splitlines() for line in wrap(paragraph, width)
+    ]
+
+    typer.echo("\n\033[J", nl=False, color=True)
+    typer.secho("\n".join(lines), fg="red", nl=False)
+
+    typer.echo(f"\033[{len(lines)}F", nl=False, color=True)
+
+
+def enter_path(
+    validate: Callable[[Path], str | None],
+) -> Path:
+    """
+    Read a required path and keep it editable until validation succeeds.
+
+    Args:
+        validate: Check the path and return a message if the path is invalid.
+
+    Returns:
+        Validated path typed by the operator.
+
+    Raises:
+        EOFError: The terminal input stream closed.
+    """
+    prompt = "Path: "
+    value = ""
+    cursor = 0
+    error_visible = False
+
+    with read_keys() as read:
+        typer.echo(prompt, nl=False)
+
+        while True:
+            key = read_key(read, CURSOR_OFFSETS)
+
+            if key in ("\r", "\n"):
+                if not value:
+                    continue
+
+                path = Path(value).expanduser().resolve()
+                error = validate(path)
+
+                if error is None:
+                    typer.echo(
+                        "\n\033[J" if error_visible else "\n", nl=False, color=True
+                    )
+                    return path
+
+                render_path_error(error)
+                render_path(prompt, value, cursor)
+
+                error_visible = True
+                continue
+
+            if key in CURSOR_OFFSETS:
+                cursor = max(0, min(len(value), cursor + CURSOR_OFFSETS[key]))
+            elif key in ("\b", "\x7f") and cursor:
+                value = value[: cursor - 1] + value[cursor:]
+
+                cursor -= 1
+            elif len(key) == 1 and key.isprintable():
+                value = value[:cursor] + key + value[cursor:]
+
+                cursor += 1
+            else:
+                continue
+
+            render_path(prompt, value, cursor)

@@ -16,10 +16,10 @@ head_dim = 32
 ple_dim = 4
 
 [pilot.training]
-tokens = 65_536
+tokens = 131_072
 sequence_length = 128
 batch_size = 2
-eval_every_tokens = 32_768
+eval_every_tokens = 65_536
 
 [large.model]
 n_layers = 4
@@ -32,10 +32,10 @@ head_dim = 32
 ple_dim = 8
 
 [large.training]
-tokens = 25_165_824
+tokens = 8_388_608
 sequence_length = 256
 batch_size = 2
-eval_every_tokens = 6_291_456
+eval_every_tokens = 2_097_152
 
 # Descriptions for the generated experiment file.
 [description.model]

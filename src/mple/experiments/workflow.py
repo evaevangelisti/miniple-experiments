@@ -2,10 +2,14 @@
 Coordinate plan editing, operator confirmation and matched training.
 """
 
+import copy
+import json
 import logging
 import shutil
 import tomllib
 from pathlib import Path
+from statistics import mean, pstdev
+from typing import cast
 
 import typer
 
@@ -24,7 +28,7 @@ def execute(
     machine: dict[str, str],
     path: Path,
     *,
-    baseline: Path | None,
+    scale: Scale | None,
 ) -> Path:
     """
     Snapshot the saved plan, attach its control and train the two variants.
@@ -32,27 +36,89 @@ def execute(
     Args:
         machine: Confirmed workspace configuration.
         path: Experiment TOML saved by the operator.
-        baseline: Existing baseline directory selected by the operator.
+        scale: Training budget selected for this run.
 
     Returns:
         Directory containing the three matched artifacts.
     """
     document = path.read_bytes()
-    plans = resolve(machine, tomllib.loads(document.decode("utf-8")), path.parent)
+    experiment = tomllib.loads(document.decode("utf-8"))
+    plans = resolve(machine, experiment, path.parent, scale=scale)
+
+    count = Scale(plans[0]["scale"]).attempts
 
     attempt = create_timestamped_directory(path.parent)
 
     saved = attempt / EXPERIMENT
     saved.write_bytes(document)
 
-    control = find_or_measure(plans[0], saved, selected=baseline)
-    shutil.copytree(control, attempt / "baseline")
+    base_seed = plans[0]["training"]["seed"]
+    results: list[dict[str, object]] = []
 
-    write_json(attempt / "baseline-origin.json", {"directory": str(control.resolve())})
+    for index in range(count):
+        seed = base_seed + index
+        seed_plans = copy.deepcopy(plans)
 
-    for plan in plans[1:]:
-        logger.info("Starting %s in %s.", plan["arm"], relative_path(attempt))
-        launch(plan, attempt / plan["arm"], saved)
+        for plan in seed_plans:
+            plan["training"]["seed"] = seed
+
+        destination = attempt if count == 1 else attempt / str(seed)
+        control = find_or_measure(seed_plans[0], saved)
+        shutil.copytree(
+            control,
+            destination / "baseline",
+            ignore=shutil.ignore_patterns("status.json"),
+        )
+
+        arm_results: dict[str, float] = {}
+        arm_results["baseline"] = float(
+            json.loads((control / "result.json").read_text())["final_ce"]
+        )
+
+        for plan in seed_plans[1:]:
+            logger.info(
+                "Starting seed %d %s in %s.",
+                seed,
+                plan["arm"],
+                relative_path(destination),
+            )
+            arm = launch(plan, destination / plan["arm"], saved)
+            arm_results[plan["arm"]] = float(
+                json.loads((arm / "result.json").read_text())["final_ce"]
+            )
+
+        results.append(
+            {
+                "seed": seed,
+                "final_ce": arm_results,
+                "improvement_vs_baseline": (
+                    arm_results["baseline"] - arm_results["feature"]
+                ),
+                "improvement_vs_ablation": (
+                    arm_results["ablation"] - arm_results["feature"]
+                ),
+            },
+        )
+
+    if count > 1:
+        baseline_gains = [
+            cast(float, result["improvement_vs_baseline"]) for result in results
+        ]
+        ablation_gains = [
+            cast(float, result["improvement_vs_ablation"]) for result in results
+        ]
+        write_json(
+            attempt / "attempts.json",
+            {
+                "attempts": results,
+                "summary": {
+                    "mean_improvement_vs_baseline": mean(baseline_gains),
+                    "baseline_improvement_variation": pstdev(baseline_gains),
+                    "mean_improvement_vs_ablation": mean(ablation_gains),
+                    "ablation_improvement_variation": pstdev(ablation_gains),
+                },
+            },
+        )
 
     return attempt
 
@@ -60,14 +126,14 @@ def execute(
 def edit_experiment(
     experiment: Path,
     *,
-    baseline: Path | None,
+    scale: Scale | None,
 ) -> None:
     """
     Create or reopen a plan and wait while the operator edits it.
 
     Args:
         experiment: Experiment directory to create or reopen.
-        baseline: Existing baseline directory selected by the operator.
+        scale: Training budget selected for this run.
 
     Raises:
         ValueError: An existing directory has no experiment plan.
@@ -78,7 +144,7 @@ def edit_experiment(
     path = directory / EXPERIMENT
 
     if not directory.exists():
-        create_experiment(directory, Scale.PILOT, Path(machine["source"]))
+        create_experiment(directory, scale or Scale.PILOT, Path(machine["source"]))
     elif not path.is_file():
         raise ValueError(f"Missing {EXPERIMENT} in {relative_path(directory)}.")
 
@@ -96,4 +162,8 @@ def edit_experiment(
         typer.echo(f"Plan saved at {relative_path(path)}.")
         return
 
-    typer.echo(relative_path(execute(machine, path, baseline=baseline)))
+    typer.echo(
+        relative_path(
+            execute(machine, path, scale=scale),
+        ),
+    )
